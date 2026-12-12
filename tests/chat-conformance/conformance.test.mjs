@@ -183,6 +183,18 @@ for (const [name, url] of Object.entries(TARGETS)) {
       c.close();
     });
 
+    test('천천히 보내면 6개 이상도 막히지 않는다', async () => {
+      const room = newRoom();
+      const c = await join(url, room, uniq('a'));
+      for (let i = 0; i < 7; i++) {
+        c.send('chat.send', room, { text: `s${i}` });
+        await new Promise((r) => setTimeout(r, 800));
+      }
+      await c.waitText('s6');
+      assert.ok(!c.frames.some((f) => f.type === 'error'));
+      c.close();
+    });
+
     test('밴과 슬로우 모드', async () => {
       const room = newRoom();
       const [banned, slow] = [uniq('a'), uniq('b')];

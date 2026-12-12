@@ -41,7 +41,7 @@ export class InfraService implements OnModuleInit, OnModuleDestroy {
     if (await this.redis.exists(`ban:chat:${room}:${userId}`)) return 'BANNED';
 
     const rlKey = `rl:chat:${userId}:${room}`;
-    const res = await this.redis.multi().incr(rlKey).expire(rlKey, 3).exec();
+    const res = await this.redis.multi().incr(rlKey).expire(rlKey, 3, 'NX').exec();
     const count = Number(res?.[0]?.[1] ?? 0);
     if (count > 5) return 'RATE_LIMITED';
 

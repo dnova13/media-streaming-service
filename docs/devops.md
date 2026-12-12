@@ -45,7 +45,7 @@ vod, live, analytics, ops             ← 기능 묶음 (analytics = kafka)
 |---|---|
 | 외부 개방 | **443 (nginx), 1935 (ingest)만** |
 | 관리 접근 | SSH, Grafana, DB는 **Tailscale 내부에서만** |
-| 네트워크 | `edge`: nginx, web, api, chat, tusd / `internal`: DB, NATS, Valkey, Meilisearch, SeaweedFS, Kafka |
+| 네트워크 | `edge`: nginx, web, api, chat, tusd, ingest / `internal`(외부 통신 차단): nginx, api, chat, transcoder, DB, NATS, Valkey, Meilisearch, SeaweedFS, Kafka |
 | 볼륨 | `live-hls`, `transcode-tmp`, `storage-data` (A), `seaweed-data` (B2), `pg-data`, `nats-data`, `meili-data`, `kafka-data` |
 | 자원 제한 | transcoder 상한, live-transcoder 최소 CPU 보장, Valkey `maxmemory`, Kafka 힙 1GB |
 
@@ -68,16 +68,14 @@ live-transcoder:
 | `/api/*` | api | `/internal/*`은 외부 차단 |
 | `/ws` | `upstream chat` | WebSocket 업그레이드, 긴 타임아웃 |
 | `/upload/*` | tusd | `client_max_body_size 0`, `proxy_request_buffering off`, `proxy_http_version 1.1` |
-| `/vod/*` | **A**: `alias /data/storage/vod/` / **B2**: filer 프록시 + 캐시 | `Cache-Control: immutable`, 비공개는 `secure_link` |
+| `/vod/*` | **A**: `alias /data/storage/vod/` / **B2**: filer 프록시 + 캐시 | 세그먼트는 `Cache-Control: immutable`, 플레이리스트는 60초 |
 | `/live/*` | live-hls 볼륨 | 플레이리스트는 캐시 금지 |
 
-`storage-fs.conf` / `storage-seaweed.conf` 중 하나를 `STORAGE_BACKEND` 값에 따라 템플릿으로 불러옵니다.
+`infra/nginx/storage/{fs,seaweed}.conf`와 `infra/nginx/chat/{go,nest,both}.conf`를 `STORAGE_BACKEND`, `CHAT_MODE` 값에 따라 템플릿이 불러옵니다. upstream은 `resolve`로 등록해서 컨테이너가 다시 만들어지면 최대 10초 안에 새 주소를 찾습니다.
 
 ```nginx
-upstream chat {
-    server chat-go:8080;        # ← 이 줄만 바꾸면 채팅 서버 교체
-    # server chat-nest:8080;
-}
+# CHAT_MODE=go → chat/go.conf
+upstream chat { zone chat 64k; server chat-go:8080 resolve; }
 ```
 
 ## 5. 서비스별 운영 설정
@@ -91,6 +89,18 @@ upstream chat {
 | Kafka | KRaft 단일 브로커, 힙 1GB, 보관 7일 |
 | PostgreSQL | `pg_dump` 매일, Flyway로만 스키마 변경 |
 | SeaweedFS | `-volumeSizeLimitMB` 조정, ZFS 미러 위라서 복제는 `000` |
+
+### 라이브 송출 설정 (OBS)
+
+키프레임 간격을 **2초**로 맞춥니다. 첫 키프레임이 올 때까지의 구간은 재생과 녹화에서 빠지고, 간격이 길수록 이 구간이 길어집니다.
+
+### GPU 인코딩
+
+`FFMPEG_HWACCEL`로 nvenc / qsv를 고를 수 있지만, 지금 트랜스코더 이미지(Alpine ffmpeg)로는 검증하지 않았습니다. 서버 GPU가 정해지면 해당 인코더가 든 ffmpeg 이미지와 장치 연결(`devices` / `gpus`)을 추가해야 합니다.
+
+### 공유 볼륨 권한
+
+`api`, `tusd-fs`, `transcoder`는 모두 uid 10001로 실행하고, `init-perms` 컨테이너가 시작할 때 볼륨 소유자를 맞춥니다.
 
 ## 6. 예약 작업
 
@@ -109,8 +119,8 @@ upstream chat {
 
 ```
 GitHub Actions (GitHub 호스팅 러너)
- ├─ PR  : Gradle / pnpm / go test + chat-conformance + storage 계약 테스트
- └─ main: 이미지 빌드 → GHCR 푸시 → Tailscale SSH → docker compose pull && up -d
+ ├─ PR, main: Gradle / npm / go test + chat-conformance + storage 계약 테스트 + compose 검증  (구현됨)
+ └─ main: 이미지 빌드 → GHCR 푸시 → Tailscale SSH → docker compose pull && up -d  (예정)
 ```
 
 - 개인 서버에 셀프호스팅 러너를 두지 않습니다 (외부 코드가 서버에서 실행될 위험 차단).
@@ -124,9 +134,11 @@ GitHub Actions (GitHub 호스팅 러너)
 | 로그 | Alloy → Loki |
 | 상태 감시 | Uptime Kuma |
 | 백업 | restic → 외장 디스크와 원격 저장소 (스토리지, PostgreSQL 덤프). Meilisearch, Valkey, Kafka는 재생성 가능하거나 일시 데이터 |
-| 보안 | fail2ban, 자동 보안 업데이트, Let's Encrypt |
+| 보안 | fail2ban, 자동 보안 업데이트, Let's Encrypt (TLS 종료는 아직 compose에 없음, 배포할 때 추가) |
 
-## 9. 스토리지 비교 테스트 (현재 단계, 10GB 이내)
+## 9. 스토리지 비교 테스트 (10GB 이내, 본 측정 전)
+
+스크립트는 `tests/load/`에 있습니다: `gen-media.sh`(데이터 생성), `load-media.sh`(스토리지에 복사), `playback.js`(k6), `upload-bench.sh`(tus).
 
 ### 비교 대상
 

@@ -3,7 +3,7 @@
 #   docker compose --profile ops up -d        (관측 도구 추가)
 # 외부 개방 포트는 nginx(HTTP_PORT → 운영 443)와 ingest(1935)뿐이다.
 
-name: ${COMPOSE_PROJECT_NAME:-mss}
+name: mss
 
 x-restart: &restart
   restart: unless-stopped

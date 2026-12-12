@@ -1,0 +1,57 @@
+# 로컬 개발용: 인프라만 컨테이너로 띄우고 api / chat / transcoder / web 은 호스트에서 직접 실행한다.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile storage-fs up -d \
+#     nginx postgres valkey nats meilisearch tusd-fs
+#   (라이브까지: --profile live 를 더하고 ingest 추가 / B2안: --profile storage-seaweed, tusd-s3 seaweedfs seaweedfs-init)
+# 포트는 모두 127.0.0.1 에만 연다. 저장소 파일은 infra/data/ 에 둔다.
+name: mss-dev
+
+services:
+  init-perms:
+    command: ["sh", "-c", "mkdir -p /data/storage/raw /data/storage/vod && chmod -R a+rwX /data/storage /data/live"]
+    volumes: ["./data/storage:/data/storage", "./data/live:/data/live"]
+  nginx:
+    volumes: ["./data/storage:/data/storage:ro", "./data/live:/data/live:ro"]
+  postgres:
+    ports: ["127.0.0.1:${DEV_DB_PORT:-15432}:5432"]
+    networks: [edge, internal]
+  valkey:
+    ports: ["127.0.0.1:6379:6379"]
+    networks: [edge, internal]
+  nats:
+    ports: ["127.0.0.1:4222:4222"]
+    networks: [edge, internal]
+  meilisearch:
+    ports: ["127.0.0.1:7700:7700"]
+    networks: [edge, internal]
+  seaweedfs:
+    ports: ["127.0.0.1:8333:8333"]
+    networks: [edge, internal]
+  # 훅을 호스트의 api 로 보낸다. 브라우저가 1080 에 직접 올리므로 CORS를 켠다 (운영은 -disable-cors)
+  tusd-fs:
+    command:
+      - -behind-proxy
+      - -base-path=/upload/
+      - -max-size=10737418240
+      - -upload-dir=/data/storage/raw
+      - -hooks-http=${TUSD_HOOKS_URL:-}
+      - -hooks-enabled-events=pre-create,post-create,post-receive,post-finish,pre-terminate,post-terminate
+      - -progress-hooks-interval=5s
+    ports: ["127.0.0.1:1080:8080"]
+    extra_hosts: ["api:host-gateway"]
+    volumes: ["./data/storage:/data/storage"]
+  tusd-s3:
+    command:
+      - -behind-proxy
+      - -base-path=/upload/
+      - -max-size=10737418240
+      - -s3-bucket=media
+      - -s3-endpoint=http://seaweedfs:8333
+      - -s3-object-prefix=raw/
+      - -s3-part-size=16777216
+      - -hooks-http=${TUSD_HOOKS_URL:-}
+      - -hooks-enabled-events=pre-create,post-create,post-receive,post-finish,pre-terminate,post-terminate
+      - -progress-hooks-interval=5s
+    ports: ["127.0.0.1:1080:8080"]
+    extra_hosts: ["api:host-gateway"]
+  ingest:
+    extra_hosts: ["api:host-gateway"]

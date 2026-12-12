@@ -10,7 +10,7 @@
 | **chat-nest** | NestJS + `@nestjs/platform-ws` | 채팅 게이트웨이 (TypeScript 구현) |
 | **chat-go** | Go + `coder/websocket` | 채팅 게이트웨이 (Go 구현) |
 | **transcoder** | Go + FFmpeg | VOD 원본 → HLS 화질별 변환, 썸네일 |
-| **live-transcoder** | Go + FFmpeg (GPU) | 라이브 실시간 변환 → LL-HLS |
+| **live-transcoder** | Go + FFmpeg (GPU) | 라이브 실시간 변환 → HLS(1초 세그먼트) |
 | **tusd** | tus 공식 서버 (Go) | 이어 올리기 업로드. 저장 위치는 filestore 또는 s3store |
 
 ## 2. 메인 API (Spring Boot + Kotlin)
@@ -103,7 +103,7 @@ interface ObjectStorage {
 | 단계 | 요청 | 의미 |
 |---|---|---|
 | 생성 | `POST /upload/` + `Upload-Length` | 업로드 주소(`/upload/abc123`) 발급 |
-| 전송 | `PATCH` + `Upload-Offset` | 50MB 조각 단위로 이어서 씀 |
+| 전송 | `PATCH` + `Upload-Offset` | 16MB 조각 단위로 이어서 씀 |
 | 끊김 후 | `HEAD` → `Upload-Offset` 응답 | 서버가 어디까지 받았는지 확인 |
 | 재개 | 그 지점부터 `PATCH` | 이어 올리기 |
 | 삭제 | `DELETE` | 업로드 취소, 만료 정리 |
@@ -121,7 +121,9 @@ interface ObjectStorage {
 
 | 훅 | Spring이 하는 일 |
 |---|---|
-| `pre-create` | 업로드 토큰, 크기, 형식, 용량 한도 검증. 저장 경로를 `raw/{videoId}/source`로 지정. `tus_upload_id` 기록 |
+| `pre-create` | 업로드 토큰, 크기, 형식, 용량 한도 검증. 업로드 ID를 `{videoId}.{시도ID}`로 지정 (늦게 온 이전 시도의 훅이 새 업로드를 덮어쓰지 않게) |
+| `post-create` | `tus_upload_id` 기록 |
+| `pre-terminate` | 내부 토큰(만료 정리) 또는 본인 업로드 토큰일 때만 삭제 허용 |
 | `post-receive` | `uploaded_bytes`, `last_activity_at` 갱신 (일정 간격마다만) |
 | `post-finish` | 상태를 `UPLOADED`로 변경 + outbox(`transcode.request`) (한 트랜잭션) |
 | `post-terminate` | 업로드 취소 처리 |
@@ -133,7 +135,7 @@ interface ObjectStorage {
 ② Uppy → POST /upload/ → pre-create 훅 검증          (상태: UPLOADING)
 ③ PATCH 반복 (끊기면 HEAD → 이어서 PATCH)
 ④ post-finish 훅 → UPLOADED + outbox(transcode.request)
-⑤ transcoder가 raw/{videoId}/source 변환 → transcode.done → READY
+⑤ transcoder가 raw/{videoId}.{시도ID} 변환 → transcode.done → READY
 ```
 
 ### 파일 수명 정책
@@ -162,7 +164,7 @@ tusd `DELETE`가 스토리지별 삭제를 처리하므로 만료 정리는 A와
 
 ### 공통 프로토콜
 
-`contracts/chat-protocol`에 JSON Schema로 정의하고 TS / Go / Kotlin 타입을 생성합니다.
+`contracts/chat-protocol`에 JSON Schema로 정의하고, 각 언어 타입은 이에 맞춰 직접 작성합니다 (일치 여부는 공통 테스트로 검사).
 
 ```jsonc
 { "v": 1, "type": "chat.send", "id": "uuid", "ts": 1765600000000, "room": "ch_123", "data": {} }
@@ -181,15 +183,17 @@ tusd `DELETE`가 스토리지별 삭제를 처리하므로 만료 정리는 A와
 | 항목 | 내용 |
 |---|---|
 | VOD | JetStream `transcode.request` → FFmpeg → 1080/720/480 HLS(fMP4) + 썸네일 → `Store` 인터페이스 |
-| 라이브 | ingest 수신 → FFmpeg(NVENC/QSV) → LL-HLS → `live-hls` 볼륨 (항상 로컬) |
+| 라이브 | ingest 수신 → FFmpeg(`FFMPEG_HWACCEL=none/nvenc/qsv`) → 720/480 HLS, 1초 세그먼트 → `live-hls` 볼륨 (항상 로컬). 원본은 재인코딩 없이 녹화 → `live-archive/` |
 | 제어 | `context`로 타임아웃과 취소, 세마포어로 동시 실행 수 제한 |
 | 우선순위 | 라이브가 항상 먼저. VOD 워커는 자원 상한 |
-| 중복 대비 | 이미 변환된 영상이면 건너뜀 |
+| 실패 처리 | 최대 3번 시도 후 `FAILED`. 긴 작업은 InProgress로 재전달 방지 |
+| 중복 대비 | 다시 변환해도 결과를 통째로 교체하고, api는 이미 `READY`면 무시 |
 
 ```go
 type Store interface {
-    Put(ctx context.Context, key string, r io.Reader, contentType string) error
-    Get(ctx context.Context, key string) (io.ReadCloser, error)
+    Fetch(ctx context.Context, key, workDir string) (path string, cleanup func(), err error)
+    PutDir(ctx context.Context, dir, prefix string) error
+    PutFile(ctx context.Context, path, key string) error
     DeletePrefix(ctx context.Context, prefix string) error
 }
 ```
@@ -205,12 +209,11 @@ type Store interface {
 | 데이터 이전 | `rclone sync`로 양방향 복사 |
 
 ```
-raw/{videoId}/source               ← 업로드 원본
+raw/{videoId}.{시도ID}             ← 업로드 원본 (tusd가 저장, 옆에 .info)
 vod/{videoId}/master.m3u8
 vod/{videoId}/{1080p|720p|480p}/index.m3u8, seg_*.m4s
-vod/{videoId}/thumbs/poster.jpg, sprite_*.jpg
-live-archive/{streamId}/...
-avatars/, banners/
+vod/{videoId}/thumbs/poster.jpg
+live-archive/{sessionId}.mp4
 ```
 
 ## 7. NATS
@@ -224,8 +227,8 @@ avatars/, banners/
 | `chat.persist` | JetStream | Queue | chat → 저장 담당 |
 | `transcode.request` / `transcode.done` | JetStream | Queue | api ↔ transcoder |
 | `transcode.progress` | Core | Pub/Sub | transcoder → api |
-| `live.started` / `live.ended` | JetStream | Pub/Sub | api → 알림, 녹화 처리 |
-| `live.auth` | Core | Request/Reply | ingest 웹훅 → api |
+| `live.started` / `live.ended` | JetStream | Pub/Sub | api → live-transcoder |
+| `live.archived` | JetStream | Queue | live-transcoder → api (녹화본을 VOD로 등록) |
 | `search.index` | JetStream | Queue | api → 색인 담당 |
 
 ### JetStream 보관함
@@ -249,13 +252,14 @@ avatars/, banners/
 
 | 용도 | 키 | 자료구조 |
 |---|---|---|
-| 캐시 | `cache:video:{id}` | String (TTL) |
 | 조회수 | `views:video:{id}` | `INCR` → 1분마다 PostgreSQL 반영 |
 | 라이브 시청자 수 | `live:viewers:{channelId}` | Sorted Set (하트비트) |
 | 도배 방지 | `rl:chat:{userId}:{roomId}` | `INCR` + `EXPIRE` |
-| 인기 순위 | `rank:videos:daily` | Sorted Set |
+| 인기 순위 | `rank:videos:{yyyyMMdd}` | Sorted Set |
 | 로그아웃 토큰 | `jwt:revoked:{jti}` | String (TTL) |
 | 분산 락 | `lock:{작업명}` | `SET NX PX` |
+
+도배 방지의 `EXPIRE`는 `NX`로 걸어서 첫 메시지 기준 3초 창이 되게 합니다.
 
 원칙: Valkey에는 **날아가도 복구할 수 있는 데이터만** 둡니다.
 
@@ -263,19 +267,18 @@ avatars/, banners/
 
 | 인덱스 | 검색 대상 | 필터 / 정렬 |
 |---|---|---|
-| `videos` | 제목, 태그, 채널명, 설명 | 공개 범위, 카테고리, 길이 / 조회수, 게시일 |
+| `videos` | 제목, 태그, 채널명, 설명 | 채널, 길이 / 조회수, 게시일 |
 | `channels` | 채널명, 핸들, 소개 | – / 구독자 수 |
-| `lives` | 방송 제목, 채널명, 카테고리 | 카테고리 / 시청자 수 |
 
 ```json
 {
   "searchableAttributes": ["title", "tags", "channelName", "description"],
-  "filterableAttributes": ["visibility", "category", "durationSec", "channelId"],
-  "sortableAttributes": ["views", "publishedAt"],
-  "rankingRules": ["words", "typo", "proximity", "attribute", "exactness", "views:desc"]
+  "filterableAttributes": ["channelId", "durationSec"],
+  "sortableAttributes": ["viewCount", "publishedAt"],
+  "rankingRules": ["words", "typo", "proximity", "attribute", "exactness", "viewCount:desc"]
 }
 ```
 
 - 원본은 PostgreSQL. outbox → `search.index` → 색인 담당 → Meilisearch.
-- 검색은 Spring API를 거쳐서 권한 필터(비공개 영상 제외 등)를 강제합니다.
+- 검색은 Spring API를 거쳐서 권한을 강제합니다. **공개 영상만 색인**하므로 일부 공개나 처리 중인 영상은 검색에 나오지 않습니다.
 - 한국어 검색 품질을 초기에 테스트합니다. 부족하면 OpenSearch + nori로 교체합니다.

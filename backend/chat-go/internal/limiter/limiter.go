@@ -33,7 +33,7 @@ func (l *Limiter) Check(ctx context.Context, room, userID string) (string, error
 	rlKey := "rl:chat:" + userID + ":" + room
 	pipe := l.rdb.TxPipeline()
 	incr := pipe.Incr(ctx, rlKey)
-	pipe.Expire(ctx, rlKey, rateWindow)
+	pipe.ExpireNX(ctx, rlKey, rateWindow) // 첫 메시지 기준 3초 (보낼 때마다 늘어나지 않게)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return "", err
 	}

@@ -5,7 +5,7 @@
 
 | 종류 | `aud` | 수명 | 전달 방법 | 추가 클레임 |
 |---|---|---|---|---|
-| 액세스 토큰 | `mss` | 7일 | httpOnly 쿠키 `mss_at` (또는 `Authorization: Bearer`) | `name`, `handle` |
+| 액세스 토큰 | `mss` | 7일 | httpOnly 쿠키 `mss_at` (또는 `Authorization: Bearer`) | `name` |
 | 채팅 토큰 | `mss-chat` | 10분 | WebSocket `auth` 메시지 | `name` |
 | 업로드 토큰 | `mss-upload` | 6시간 | tus 요청의 `Authorization: Bearer` | `vid` (영상 ID) |
 
