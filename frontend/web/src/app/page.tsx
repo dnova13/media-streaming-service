@@ -17,7 +17,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ c
           <h2>지금 라이브</h2>
           <div className="grid">
             {lives.map((l) => (
-              <Link key={l.channelId} href={`/live/${l.handle}`} className="card">
+              <Link key={l.channelId} href={`/channel/${l.handle}/live`} className="card">
                 <div className="thumb live-thumb">
                   <span className="badge live">LIVE · {l.viewers}명</span>
                 </div>

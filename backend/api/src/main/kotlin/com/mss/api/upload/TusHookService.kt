@@ -17,7 +17,9 @@ import org.springframework.transaction.annotation.Transactional
  * 원본이 raw/{videoId}.{시도ID} 에 저장되게 한다 (filestore, s3store 공통).
  * 시도마다 ID를 바꾸는 이유: 비동기로 늦게 도착한 이전 업로드의 훅이 새 업로드 상태를 덮어쓰지 않게 하기 위해.
  */
+/** 진입점 handle()에서 내부 메서드를 부르므로(자기 호출은 프록시를 안 거침) 클래스 단위로 트랜잭션을 건다 */
 @Service
+@Transactional
 class TusHookService(
     private val videos: VideoRepository,
     private val videoService: VideoService,
@@ -37,7 +39,6 @@ class TusHookService(
         else -> HookResponse.OK
     }
 
-    @Transactional
     fun preCreate(req: HookRequest): HookResponse {
         val upload = req.event.upload
         val token = req.event.httpRequest.header("Authorization")?.removePrefix("Bearer ")?.trim()
@@ -69,13 +70,11 @@ class TusHookService(
         return HookResponse(changeFileInfo = ChangeFileInfo(id = "$videoId.${Ids.secret(8)}"))
     }
 
-    @Transactional
     fun postCreate(req: HookRequest) = withVideo(req) { video ->
         video.tusUploadId = req.event.upload.id
         video.touch()
     }
 
-    @Transactional
     fun postReceive(req: HookRequest) = withVideo(req) { video ->
         if (video.status == VideoStatus.UPLOADING && video.tusUploadId == req.event.upload.id) {
             video.uploadedBytes = req.event.upload.offset
@@ -83,7 +82,6 @@ class TusHookService(
         }
     }
 
-    @Transactional
     fun postFinish(req: HookRequest) = withVideo(req) { video ->
         if (video.status != VideoStatus.UPLOADING || video.tusUploadId != req.event.upload.id) return@withVideo
         video.status = VideoStatus.UPLOADED
@@ -108,7 +106,6 @@ class TusHookService(
         }
     }
 
-    @Transactional
     fun postTerminate(req: HookRequest) = withVideo(req) { video ->
         if (video.tusUploadId != req.event.upload.id) return@withVideo // 이미 새 업로드로 바뀜
         if (video.status == VideoStatus.UPLOADING) {

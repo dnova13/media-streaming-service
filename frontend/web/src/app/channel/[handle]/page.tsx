@@ -23,7 +23,7 @@ export default async function ChannelPage({ params }: { params: Promise<{ handle
         </div>
         <div className="row">
           {channel.isLive && (
-            <Link className="btn live" href={`/live/${channel.handle}`}>
+            <Link className="btn live" href={`/channel/${channel.handle}/live`}>
               LIVE 보기
             </Link>
           )}
