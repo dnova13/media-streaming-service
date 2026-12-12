@@ -1,0 +1,11 @@
+# 계약 테스트 전용 SeaweedFS (S3 API만 사용)
+name: mss-storage-contract
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.97
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo '{"identities":[{"name":"test","credentials":[{"accessKey":"test","secretKey":"test-secret"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > /tmp/s3.json
+        exec weed server -dir=/data -s3 -s3.config=/tmp/s3.json -filer -master.volumeSizeLimitMB=64 -volume.max=0
+    ports: ["127.0.0.1:18333:8333"]

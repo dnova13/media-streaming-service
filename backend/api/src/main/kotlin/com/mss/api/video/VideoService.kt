@@ -12,6 +12,7 @@ import com.mss.api.storage.ObjectStorage
 import org.slf4j.LoggerFactory
 import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
@@ -77,6 +78,7 @@ class VideoService(
         runCatching {
             storage.deletePrefix("vod/${video.id}/")
             storage.deletePrefix(Video.rawKey(video.id))
+            video.sourceKey?.let { storage.delete(it) } // 라이브 녹화본은 live-archive/ 에 있다
         }.onFailure { log.warn("영상 파일 삭제 실패 {}: {}", video.id, it.message) }
     }
 
@@ -99,7 +101,7 @@ class VideoService(
     }
 
     /** 업로드 완료 → 변환 요청 (아웃박스, 같은 트랜잭션) */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @Transactional(propagation = Propagation.MANDATORY)
     fun requestTranscode(video: Video) {
         outbox.publish("transcode.request", mapOf("videoId" to video.id, "sourceKey" to video.sourceKey))
     }
