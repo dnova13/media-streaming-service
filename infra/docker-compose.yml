@@ -1,0 +1,402 @@
+# Media Streaming Service — 개인 서버 1대용 Compose
+#   docker compose up -d                      (.env 의 COMPOSE_PROFILES 기준)
+#   docker compose --profile ops up -d        (관측 도구 추가)
+# 외부 개방 포트는 nginx(HTTP_PORT → 운영 443)와 ingest(1935)뿐이다.
+
+name: ${COMPOSE_PROJECT_NAME:-mss}
+
+x-restart: &restart
+  restart: unless-stopped
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  # 공유 볼륨 소유자를 앱 사용자(uid 10001)로 맞춘다. 한 번 실행하고 끝난다.
+  init-perms:
+    image: busybox:1.37
+    command: ["sh", "-c", "mkdir -p /data/storage/raw /data/storage/vod && chown -R 10001:10001 /data/storage /data/live /work"]
+    volumes:
+      - storage-data:/data/storage
+      - live-hls:/data/live
+      - transcode-tmp:/work
+    network_mode: none
+
+  # ── 입구 ────────────────────────────────────────────────
+  nginx:
+    image: nginx:1.29-alpine
+    <<: [*restart, *logging]
+    ports: ["${HTTP_PORT:-8088}:80"]
+    environment:
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-fs}
+      CHAT_MODE: ${CHAT_MODE:-go}
+      NGINX_ENVSUBST_FILTER: "^(STORAGE_BACKEND|CHAT_MODE)$"
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/storage:/etc/nginx/storage:ro
+      - ./nginx/chat:/etc/nginx/chat:ro
+      - storage-data:/data/storage:ro
+      - live-hls:/data/live:ro
+      - nginx-cache:/var/cache/nginx/vod
+    networks: [edge]
+
+  # ── 앱 ──────────────────────────────────────────────────
+  web:
+    build:
+      context: ../frontend/web
+      args:
+        NEXT_PUBLIC_CHAT_WS_URL: ""
+        NEXT_PUBLIC_UPLOAD_URL: /upload/
+    <<: [*restart, *logging]
+    environment:
+      API_INTERNAL_URL: http://api:8080
+    networks: [edge]
+
+  api:
+    build: ../backend/api
+    <<: [*restart, *logging]
+    depends_on:
+      init-perms: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      nats: { condition: service_started }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/mss
+      DB_USERNAME: mss
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      VALKEY_HOST: valkey
+      VALKEY_PORT: "6379"
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      NATS_URL: nats://nats:4222
+      NATS_USER: api
+      NATS_PASSWORD: ${NATS_API_PASSWORD}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-fs}
+      STORAGE_FS_ROOT: /data/storage
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_BUCKET: media
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      STORAGE_KEEP_ORIGINAL: ${STORAGE_KEEP_ORIGINAL:-true}
+      TUSD_INTERNAL_URL: http://tusd:8080/upload/
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      MEILI_URL: http://meilisearch:7700
+      MEILI_API_KEY: ${MEILI_MASTER_KEY}
+      JWT_PRIVATE_KEY_PATH: /app/keys/jwt-private.pem
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LIVE_INGEST_URL: rtmp://${PUBLIC_HOST:-localhost}:${RTMP_PORT:-1935}/live
+      ANALYTICS_ENABLED: ${ANALYTICS_ENABLED:-false}
+      KAFKA_BOOTSTRAP: kafka:9092
+    volumes:
+      - api-keys:/app/keys
+      - storage-data:/data/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    networks: [edge, internal]
+
+  chat-go:
+    build: ../backend/chat-go
+    <<: [*restart, *logging]
+    profiles: [chat-go, chat-both]
+    environment: &chat-env
+      PORT: "8080"
+      NATS_URL: nats://nats:4222
+      NATS_USER: chat
+      NATS_PASSWORD: ${NATS_CHAT_PASSWORD}
+      VALKEY_ADDR: valkey:6379
+      VALKEY_HOST: valkey
+      VALKEY_PORT: "6379"
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+      JWKS_URL: http://api:8080/api/.well-known/jwks.json
+      JWT_ISSUER: mss-api
+      ALLOWED_ORIGINS: "*"
+    networks: [edge, internal]
+
+  chat-nest:
+    build: ../backend/chat-nest
+    <<: [*restart, *logging]
+    profiles: [chat-nest, chat-both]
+    environment: *chat-env
+    networks: [edge, internal]
+
+  transcoder:
+    build: ../backend/transcoder
+    depends_on:
+      init-perms: { condition: service_completed_successfully }
+    <<: [*restart, *logging]
+    profiles: [vod]
+    environment: &transcoder-env
+      MODE: vod
+      NATS_URL: nats://nats:4222
+      NATS_USER: transcoder
+      NATS_PASSWORD: ${NATS_TRANSCODER_PASSWORD}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-fs}
+      STORAGE_FS_ROOT: /data/storage
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_BUCKET: media
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      FFMPEG_HWACCEL: ${FFMPEG_HWACCEL:-none}
+      CONCURRENCY: ${TRANSCODE_CONCURRENCY:-1}
+      LIVE_DIR: /data/live
+      INGEST_URL: rtmp://ingest:1935
+    volumes:
+      - storage-data:/data/storage
+      - transcode-tmp:/work
+    deploy:
+      resources:
+        limits: { cpus: "4", memory: 4g }
+    networks: [internal]
+
+  live-transcoder:
+    build: ../backend/transcoder
+    depends_on:
+      init-perms: { condition: service_completed_successfully }
+    <<: [*restart, *logging]
+    profiles: [live]
+    environment:
+      <<: *transcoder-env
+      MODE: live
+    volumes:
+      - storage-data:/data/storage
+      - transcode-tmp:/work
+      - live-hls:/data/live
+    deploy:
+      resources:
+        reservations: { cpus: "2" }
+    networks: [internal]
+
+  ingest:
+    image: bluenviron/mediamtx:1-ffmpeg
+    <<: [*restart, *logging]
+    profiles: [live]
+    ports: ["${RTMP_PORT:-1935}:1935"]
+    volumes:
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    # internal 전용 네트워크는 포트를 외부에 열 수 없어서 edge에도 붙인다
+    networks: [edge, internal]
+
+  tusd-fs:
+    image: tusproject/tusd:v2
+    user: "10001:10001"
+    depends_on:
+      init-perms: { condition: service_completed_successfully }
+    <<: [*restart, *logging]
+    profiles: [storage-fs]
+    command:
+      - -behind-proxy
+      - -base-path=/upload/
+      - -max-size=10737418240
+      - -disable-cors
+      - -upload-dir=/data/storage/raw
+      - -hooks-http=${TUSD_HOOKS_URL:-}
+      - -hooks-enabled-events=pre-create,post-create,post-receive,post-finish,pre-terminate,post-terminate
+      - -progress-hooks-interval=5s
+    volumes:
+      - storage-data:/data/storage
+    networks:
+      edge: { aliases: [tusd] }
+      internal: { aliases: [tusd] }
+
+  tusd-s3:
+    image: tusproject/tusd:v2
+    <<: [*restart, *logging]
+    profiles: [storage-seaweed]
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      AWS_REGION: us-east-1
+    command:
+      - -behind-proxy
+      - -base-path=/upload/
+      - -max-size=10737418240
+      - -disable-cors
+      - -s3-bucket=media
+      - -s3-endpoint=http://seaweedfs:8333
+      - -s3-object-prefix=raw/
+      - -s3-part-size=16777216
+      - -hooks-http=${TUSD_HOOKS_URL:-}
+      - -hooks-enabled-events=pre-create,post-create,post-receive,post-finish,pre-terminate,post-terminate
+      - -progress-hooks-interval=5s
+    networks:
+      edge: { aliases: [tusd] }
+      internal: { aliases: [tusd] }
+
+  # ── 데이터 ──────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    <<: [*restart, *logging]
+    environment:
+      POSTGRES_DB: mss
+      POSTGRES_USER: mss
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mss -d mss"]
+      interval: 5s
+      retries: 10
+    networks: [internal]
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    <<: [*restart, *logging]
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD}
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - volatile-lru
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes: [valkey-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      retries: 10
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    networks: [internal]
+
+  nats:
+    image: nats:2.11-alpine
+    <<: [*restart, *logging]
+    command: ["-c", "/etc/nats/nats.conf"]
+    environment:
+      NATS_API_PASSWORD: ${NATS_API_PASSWORD}
+      NATS_CHAT_PASSWORD: ${NATS_CHAT_PASSWORD}
+      NATS_TRANSCODER_PASSWORD: ${NATS_TRANSCODER_PASSWORD}
+    volumes:
+      - ./nats/nats.conf:/etc/nats/nats.conf:ro
+      - nats-data:/data
+    networks: [internal]
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.15
+    <<: [*restart, *logging]
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+    volumes: [meili-data:/meili_data]
+    networks: [internal]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.97
+    <<: [*restart, *logging]
+    profiles: [storage-seaweed]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    # S3 계정은 .env 값으로 시작할 때 만든다 (저장소에 비밀 값을 두지 않기 위해)
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        printf '{"identities":[{"name":"mss","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json
+        exec weed server -dir=/data -s3 -s3.config=/tmp/s3.json -filer -master.volumeSizeLimitMB=512 -volume.max=0 -master.defaultReplication=000
+    volumes:
+      - seaweed-data:/data
+    networks: [internal]
+
+  seaweedfs-init:
+    image: minio/mc:latest
+    profiles: [storage-seaweed]
+    depends_on: [seaweedfs]
+    restart: on-failure
+    entrypoint: ["/bin/sh", "-c"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    command:
+      - |
+        until mc alias set sw http://seaweedfs:8333 "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" >/dev/null 2>&1; do sleep 2; done
+        mc mb --ignore-existing sw/media && echo "bucket media ready"
+    networks: [internal]
+
+  kafka:
+    image: apache/kafka:3.9.1
+    <<: [*restart, *logging]
+    profiles: [analytics]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx1g
+    volumes: [kafka-data:/var/lib/kafka/data]
+    networks: [internal]
+
+  # ── 운영 (관리 접근은 Tailscale 내부에서만) ─────────────
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    <<: [*restart, *logging]
+    profiles: [ops]
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [internal, edge]
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    <<: [*restart, *logging]
+    profiles: [ops]
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    networks: [internal]
+
+  loki:
+    image: grafana/loki:3.5.0
+    <<: [*restart, *logging]
+    profiles: [ops]
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./ops/loki/config.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+    networks: [internal]
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    <<: [*restart, *logging]
+    profiles: [ops]
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy"]
+    volumes:
+      - ./ops/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal]
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+volumes:
+  storage-data: {}
+  live-hls: {}
+  transcode-tmp: {}
+  nginx-cache: {}
+  api-keys: {}
+  pg-data: {}
+  valkey-data: {}
+  nats-data: {}
+  meili-data: {}
+  seaweed-data: {}
+  kafka-data: {}
+  prometheus-data: {}
+  grafana-data: {}
+  loki-data: {}

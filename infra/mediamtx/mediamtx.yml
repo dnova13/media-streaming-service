@@ -1,0 +1,31 @@
+# MediaMTX: RTMP 인제스트만 연다. HLS 변환은 live-transcoder(FFmpeg)가 한다.
+logLevel: info
+
+# 인증은 api에 위임: publish = 스트림 키 확인, read = 내부 네트워크만
+authMethod: http
+authHTTPAddress: http://api:8080/internal/live/auth
+authHTTPExclude:
+  - action: api
+  - action: metrics
+
+api: yes
+apiAddress: :9997
+metrics: yes
+metricsAddress: :9998
+
+rtmp: yes
+rtmpAddress: :1935
+rtsp: no
+hls: no
+webrtc: no
+srt: no
+
+pathDefaults:
+  # 방송 시작/종료를 api에 알린다 (busybox wget, ffmpeg 이미지에 포함)
+  runOnReady: wget -q -O /dev/null --post-data= "http://api:8080/internal/live/ready?path=$MTX_PATH"
+  runOnReadyRestart: no
+  runOnNotReady: wget -q -O /dev/null --post-data= "http://api:8080/internal/live/not-ready?path=$MTX_PATH"
+
+paths:
+  # live/{streamKey}
+  "~^live/[A-Za-z0-9_-]+$": {}

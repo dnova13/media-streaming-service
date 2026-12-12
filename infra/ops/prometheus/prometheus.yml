@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: api
+    metrics_path: /actuator/prometheus
+    static_configs: [{ targets: ["api:8080"] }]
+  - job_name: chat
+    static_configs: [{ targets: ["chat-go:8080", "chat-nest:8080"] }]
+  - job_name: mediamtx
+    static_configs: [{ targets: ["ingest:9998"] }]
+  - job_name: prometheus
+    static_configs: [{ targets: ["localhost:9090"] }]
