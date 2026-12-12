@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mss.local/contracts/chat-protocol.schema.json",
+  "title": "Chat protocol v1",
+  "description": "채팅 WebSocket(/ws) 위에서 주고받는 모든 메시지의 공통 봉투. chat-nest와 chat-go가 똑같이 구현해야 한다.",
+  "type": "object",
+  "required": ["v", "type"],
+  "properties": {
+    "v": { "const": 1 },
+    "type": {
+      "enum": [
+        "auth", "room.join", "room.leave", "chat.send", "ping",
+        "auth.ok", "room.joined", "room.left", "chat.batch", "chat.system", "error", "pong"
+      ]
+    },
+    "id": { "type": "string", "description": "클라이언트가 붙이는 요청 ID. 서버는 응답(error 등)의 ref로 돌려준다." },
+    "ref": { "type": "string", "description": "이 응답이 대답하는 요청의 id" },
+    "ts": { "type": "integer", "description": "보낸 시각 (epoch ms)" },
+    "room": { "type": "string", "pattern": "^ch_[A-Za-z0-9_-]{1,64}$" },
+    "data": { "type": "object" }
+  },
+  "$defs": {
+    "AuthData": {
+      "type": "object",
+      "properties": { "token": { "type": "string", "description": "채팅 토큰. 없으면 게스트(읽기 전용)" } }
+    },
+    "AuthOkData": {
+      "type": "object",
+      "required": ["guest"],
+      "properties": {
+        "guest": { "type": "boolean" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "SendData": {
+      "type": "object",
+      "required": ["text"],
+      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 300 } }
+    },
+    "ChatMessage": {
+      "type": "object",
+      "required": ["id", "room", "userId", "name", "text", "ts"],
+      "properties": {
+        "id": { "type": "string" },
+        "room": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "text": { "type": "string" },
+        "ts": { "type": "integer" }
+      }
+    },
+    "BatchData": {
+      "type": "object",
+      "required": ["messages"],
+      "properties": { "messages": { "type": "array", "items": { "$ref": "#/$defs/ChatMessage" } } }
+    },
+    "SystemData": {
+      "type": "object",
+      "required": ["code"],
+      "properties": {
+        "code": { "enum": ["BAN", "UNBAN", "SLOW_MODE", "CLEAR", "DELETE"] },
+        "userId": { "type": "string" },
+        "seconds": { "type": "integer", "description": "BAN: 0이면 영구, SLOW_MODE: 0이면 해제" },
+        "messageId": { "type": "string" }
+      }
+    },
+    "ErrorData": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_JOINED", "RATE_LIMITED", "SLOW_MODE", "BANNED", "INTERNAL"]
+        },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

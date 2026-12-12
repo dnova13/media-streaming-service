@@ -87,9 +87,9 @@ OBS ─1935─→ [ingest] → [live-transcoder] → live-hls 볼륨            
    kafka-topics.md
    valkey-keys.md
    jwt-claims.md
-/apps
+/frontend
    web/                    ← Next.js
-/services
+/backend
    api/                    ← Spring Boot + Kotlin (Gradle Kotlin DSL)
    chat-nest/              ← NestJS
    chat-go/                ← Go

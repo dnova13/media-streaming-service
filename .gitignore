@@ -29,7 +29,7 @@ build/
 *.class
 
 # Go
-/services/*/bin/
+/backend/*/bin/
 *.test
 *.out
 

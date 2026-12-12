@@ -1,0 +1,12 @@
+# 로컬 환경 변수 / 비밀 값
+.env
+src/main/resources/application-local.properties
+keys/
+
+# Gradle / IDE
+.gradle/
+build/
+out/
+.idea/
+*.iml
+!gradle/wrapper/gradle-wrapper.jar
