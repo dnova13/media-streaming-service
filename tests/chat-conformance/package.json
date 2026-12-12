@@ -1,0 +1,13 @@
+{
+  "name": "mss-chat-conformance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "chat-go / chat-nest 가 같은 프로토콜(v1)을 지키는지 검사",
+  "scripts": {
+    "up": "docker compose up -d --build --wait nats valkey && docker compose up -d --build",
+    "down": "docker compose down -v",
+    "test": "node --test --test-concurrency=1 conformance.test.mjs"
+  },
+  "dependencies": { "ioredis": "^5.6.0", "jose": "^6.0.0", "nats": "^2.29.0", "ws": "^8.18.0" }
+}

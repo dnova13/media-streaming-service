@@ -1,0 +1,28 @@
+# 테스트 전용 스택: api 없이 채팅 서버 두 개만 띄운다. JWKS는 테스트 프로세스가 9099에서 제공한다.
+name: mss-chat-conformance
+services:
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js"]
+    ports: ["127.0.0.1:14222:4222"]
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports: ["127.0.0.1:16379:6379"]
+    healthcheck: { test: ["CMD", "valkey-cli", "ping"], interval: 2s, retries: 15 }
+  chat-go:
+    build: ../../backend/chat-go
+    environment: &env
+      PORT: "8080"
+      NATS_URL: nats://nats:4222
+      VALKEY_ADDR: valkey:6379
+      VALKEY_HOST: valkey
+      JWKS_URL: http://host.docker.internal:9099/jwks.json
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:18082:8080"]
+    depends_on: [nats, valkey]
+  chat-nest:
+    build: ../../backend/chat-nest
+    environment: *env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:18083:8080"]
+    depends_on: [nats, valkey]

@@ -40,7 +40,8 @@ services:
       - storage-data:/data/storage:ro
       - live-hls:/data/live:ro
       - nginx-cache:/var/cache/nginx/vod
-    networks: [edge]
+    # internal: B2안에서 SeaweedFS filer로 프록시하기 위해 필요
+    networks: [edge, internal]
 
   # ── 앱 ──────────────────────────────────────────────────
   web:
@@ -306,19 +307,22 @@ services:
       - seaweed-data:/data
     networks: [internal]
 
+  # 버킷이 없으면 만든다 (한 번 실행하고 끝난다)
   seaweedfs-init:
-    image: minio/mc:latest
+    image: chrislusf/seaweedfs:3.97
     profiles: [storage-seaweed]
     depends_on: [seaweedfs]
     restart: on-failure
     entrypoint: ["/bin/sh", "-c"]
-    environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
     command:
       - |
-        until mc alias set sw http://seaweedfs:8333 "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" >/dev/null 2>&1; do sleep 2; done
-        mc mb --ignore-existing sw/media && echo "bucket media ready"
+        run() { echo "$$1" | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 2>/dev/null; }
+        for i in $$(seq 1 30); do
+          run "s3.bucket.list" | grep -qw media && echo "bucket media ready" && exit 0
+          run "s3.bucket.create -name media" >/dev/null
+          sleep 2
+        done
+        exit 1
     networks: [internal]
 
   kafka:
