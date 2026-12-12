@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Header } from '@/components/Header';
+import { UploadProvider } from '@/components/UploadProvider';
 import { apiGet } from '@/lib/api-server';
 import type { Me } from '@/lib/types';
 import './globals.css';
@@ -11,8 +12,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="ko">
       <body>
-        <Header user={me ? { displayName: me.displayName, handle: me.channel.handle } : null} />
-        <main className="main">{children}</main>
+        <UploadProvider>
+          <Header user={me ? { displayName: me.displayName, handle: me.channel.handle } : null} />
+          <main className="main">{children}</main>
+        </UploadProvider>
       </body>
     </html>
   );
