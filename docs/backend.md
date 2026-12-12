@@ -6,11 +6,13 @@
 
 | 서비스 | 기술 | 역할 |
 |---|---|---|
-| **api** | Spring Boot 3 + Kotlin | 회원, 채널, 영상, 업로드 관리, 라이브, 댓글, 구독, 검색, JWT 발급 |
+| **api-spring** | Spring Boot 3 + Kotlin | 회원, 채널, 영상, 업로드 관리, 라이브, 댓글, 구독, 검색, JWT 발급 |
+| **api-nest** | NestJS | `api-spring`과 같은 동작을 하는 TypeScript 구현 (`API_SERVER`로 선택) |
 | **chat-nest** | NestJS + `@nestjs/platform-ws` | 채팅 게이트웨이 (TypeScript 구현) |
 | **chat-go** | Go + `coder/websocket` | 채팅 게이트웨이 (Go 구현) |
-| **transcoder** | Go + FFmpeg | VOD 원본 → HLS 화질별 변환, 썸네일 |
-| **live-transcoder** | Go + FFmpeg (GPU) | 라이브 실시간 변환 → HLS(1초 세그먼트) |
+| **transcoder-go** (vod) | Go + FFmpeg | VOD 원본 → HLS 화질별 변환, 썸네일 |
+| **transcoder-go** (live) | Go + FFmpeg (GPU) | 라이브 실시간 변환 → HLS(1초 세그먼트) |
+| **transcoder-node** | Node.js + FFmpeg | `transcoder-go`의 TypeScript 구현 (vod, live 모두) (`TRANSCODER`로 선택) |
 | **tusd** | tus 공식 서버 (Go) | 이어 올리기 업로드. 저장 위치는 filestore 또는 s3store |
 
 ## 2. 메인 API (Spring Boot + Kotlin)
@@ -45,6 +47,21 @@ search     검색 API, Meilisearch 색인 동기화
 stats      조회수 반영(Valkey → PostgreSQL), 인기 순위, (3단계) 분석 이벤트 수집
 outbox     아웃박스 저장과 릴레이
 ```
+
+### NestJS 구현 (`backend/api-nest`)
+
+`API_SERVER=nest`로 Spring 대신 띄웁니다. 컨테이너 이름(`api`)과 포트가 같아서 Nginx, 프론트, tusd, 채팅 서버는 바꿀 것이 없습니다.
+
+| 항목 | 선택 |
+|---|---|
+| 구조 | Spring 모듈과 같은 이름의 폴더 (`auth`, `channel`, `video`, `upload`, `live` 등) |
+| DB 접근 | `pg` + SQL. ORM을 쓰지 않음 |
+| 입력 검사 | `zod` |
+| 마이그레이션 | `backend/api-spring`의 Flyway SQL을 그대로 읽고, 기록도 `flyway_schema_history`에 같은 체크섬으로 남김. **스키마 변경은 항상 `backend/api-spring` 쪽 SQL 파일로** 합니다 |
+| 인증 | `jose`. 같은 키 파일(`api-keys/`)을 써서 서버를 바꿔도 로그인이 유지됨 |
+| 메시징 | `nats`. Spring이 만든 durable consumer를 이어 씀 |
+
+Spring에만 있는 것은 API 문서 화면(`/api/docs`)입니다. API를 추가하거나 바꿀 때는 **두 구현을 함께 고치고** `tests/api-conformance`에 검사를 추가합니다.
 
 ### Flyway
 
@@ -178,13 +195,15 @@ tusd `DELETE`가 스토리지별 삭제를 처리하므로 만료 정리는 A와
 - `tests/chat-conformance`를 두 서버에 똑같이 돌려서 둘 다 통과해야 합니다.
 - NATS가 분배하므로 두 서버를 동시에 띄워도 같은 방에서 대화할 수 있습니다. 실사용 비교와 무중단 전환이 가능합니다.
 
-## 5. 트랜스코딩 (Go)
+## 5. 트랜스코딩 (Go / Node.js)
+
+기본은 Go(`backend/transcoder-go`)이고, `TRANSCODER=node`로 같은 동작의 Node.js 버전을 씁니다. 실제 변환은 둘 다 FFmpeg가 하므로 속도와 화질은 같습니다. Node.js 버전은 웹 프레임워크 없이 NATS에서 작업을 꺼내 처리합니다.
 
 | 항목 | 내용 |
 |---|---|
 | VOD | JetStream `transcode.request` → FFmpeg → 1080/720/480 HLS(fMP4) + 썸네일 → `Store` 인터페이스 |
 | 라이브 | ingest 수신 → FFmpeg(`FFMPEG_HWACCEL=none/nvenc/qsv`) → 720/480 HLS, 1초 세그먼트 → `live-hls` 볼륨 (항상 로컬). 원본은 재인코딩 없이 녹화 → `live-archive/` |
-| 제어 | `context`로 타임아웃과 취소, 세마포어로 동시 실행 수 제한 |
+| 제어 | Go는 `context`와 세마포어, Node.js는 `AbortSignal`과 워커 루프 수로 취소와 동시 실행 수 제한 |
 | 우선순위 | 라이브가 항상 먼저. VOD 워커는 자원 상한 |
 | 실패 처리 | 최대 3번 시도 후 `FAILED`. 긴 작업은 InProgress로 재전달 방지 |
 | 중복 대비 | 다시 변환해도 결과를 통째로 교체하고, api는 이미 `READY`면 무시 |

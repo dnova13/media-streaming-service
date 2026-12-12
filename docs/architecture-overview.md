@@ -15,9 +15,9 @@
 
 | 영역 | 결정 |
 |---|---|
-| 메인 백엔드 | **Spring Boot 3 + Kotlin** |
+| 메인 백엔드 | **Spring Boot 3 + Kotlin** (기본). **NestJS 버전**도 함께 두고 설정으로 교체 |
 | 채팅 | **NestJS 버전과 Go 버전 동시 개발**, 설정으로 교체 (둘 다 원시 WebSocket + 공통 프로토콜) |
-| 트랜스코딩 | **Go + FFmpeg** |
+| 트랜스코딩 | **Go + FFmpeg** (기본). **Node.js 버전**도 함께 두고 설정으로 교체 |
 | 프론트 | **Next.js + TypeScript** |
 | 스토리지 | **A(Nginx + 파일시스템) / B2(Nginx 캐시 + SeaweedFS)를 설정으로 선택** |
 | 업로드 | **tus (tusd + Uppy)**. 이어 올리기, 두 스토리지 모두 지원, 미완료 업로드 자동 정리 |
@@ -30,6 +30,8 @@
 
 | 영역 | 선택지 | 전환 방법 |
 |---|---|---|
+| 메인 API | `api-spring` / `api-nest` | `API_SERVER` 환경 변수 |
+| 변환 서버 | `transcoder-go` / `transcoder-node` | `TRANSCODER` 환경 변수 |
 | 채팅 서버 | `chat-nest` / `chat-go` / 둘 다 | Nginx upstream, Compose 프로필 |
 | 스토리지 | `fs` (A) / `seaweed` (B2) | `STORAGE_BACKEND` 환경 변수 |
 | 검색 | Meilisearch / (나중에) OpenSearch + nori | `SearchEngine` 인터페이스 |
@@ -90,12 +92,15 @@ OBS ─1935─→ [ingest] → [live-transcoder] → live-hls 볼륨            
 /frontend
    web/                    ← Next.js
 /backend
-   api/                    ← Spring Boot + Kotlin (Gradle Kotlin DSL)
+   api-spring/             ← Spring Boot + Kotlin (Gradle Kotlin DSL)
+   api-nest/               ← NestJS (api-spring과 같은 동작, 같은 DB)
    chat-nest/              ← NestJS
    chat-go/                ← Go
-   transcoder/             ← Go (vod / live 모드)
+   transcoder-go/          ← Go (vod / live 모드)
+   transcoder-node/        ← Node.js (transcoder-go와 같은 동작)
 /tests
    chat-conformance/       ← 두 채팅 서버 공통 테스트
+   api-conformance/        ← 두 API, 두 변환 서버 공통 테스트와 전환 테스트
    storage-contract/       ← fs / seaweed 공통 테스트
    load/                   ← k6
 /infra

@@ -8,9 +8,9 @@ YouTube 같은 **VOD**와 Twitch 같은 **라이브 스트리밍**을 하나로 
 
 | 영역 | 기술 |
 |---|---|
-| 메인 백엔드 | Spring Boot 3 + Kotlin |
+| 메인 백엔드 | Spring Boot 3 + Kotlin (기본) / NestJS (설정으로 교체) |
 | 채팅 | NestJS / Go 이중 구현 (설정으로 교체) |
-| 트랜스코딩 | Go + FFmpeg |
+| 트랜스코딩 | Go (기본) / Node.js (설정으로 교체) + FFmpeg |
 | 프론트 | Next.js + TypeScript, hls.js, Uppy |
 | 업로드 | tus (tusd) |
 | 스토리지 | 파일시스템 / SeaweedFS (설정으로 교체), Nginx 캐시 |
@@ -23,7 +23,7 @@ YouTube 같은 **VOD**와 Twitch 같은 **라이브 스트리밍**을 하나로 
 
 ```
 브라우저 → Nginx ─┬→ Next.js (웹)
-                  ├→ Spring API
+                  ├→ API (Spring 또는 NestJS)
                   ├→ 채팅 (NestJS 또는 Go, WebSocket)
                   ├→ tusd (업로드) → 파일시스템 또는 SeaweedFS
                   ├→ /vod  (VOD 재생)
@@ -52,11 +52,29 @@ docker compose up -d --build
 
 | 바꾸려면 | `.env` |
 |---|---|
+| 메인 API를 NestJS로 | `API_SERVER=nest` (기본 `spring`) |
+| 변환 서버를 Node.js로 | `TRANSCODER=node` (기본 `go`) |
 | 스토리지 B2안 | `STORAGE_BACKEND=seaweed`, 프로필 `storage-seaweed` |
 | 채팅 NestJS / 둘 다 | `CHAT_MODE=nest` / `both`, 프로필 `chat-nest` / `chat-both` |
 | Kafka 분석 / 관측 도구 | 프로필 `analytics`(`ANALYTICS_ENABLED=true`) / `ops` |
 
-전환할 때는 이전 프로필의 컨테이너를 먼저 내립니다 (`docker compose down`, 데이터 볼륨은 유지됨). 두 스토리지 사이에 파일이 자동으로 옮겨지지는 않습니다.
+영상, DB 등 데이터는 프로젝트 폴더의 `data/`에 저장됩니다 (`.env`의 `DATA_DIR`로 변경 가능, git에는 올라가지 않음).
+
+`API_SERVER`와 `TRANSCODER`는 값을 바꾸고 `docker compose up -d --build`를 다시 실행하면 됩니다. DB, 로그인, 영상이 그대로 유지되고 언제든 되돌릴 수 있습니다.
+
+기존 스택을 켜 둔 채 다른 구현을 나란히 띄우려면 `.env`를 `.env.nest`로 복사해 아래 값만 바꾸고 `docker compose --env-file .env.nest up -d --build`를 실행합니다. 브라우저 쿠키는 포트를 구분하지 않으므로, 한쪽은 `localhost`, 다른 쪽은 `127.0.0.1`로 접속해야 로그인이 섞이지 않습니다.
+
+```
+COMPOSE_PROJECT_NAME=mss-nest
+API_SERVER=nest
+TRANSCODER=node
+DATA_DIR=../data-nest   # 같은 폴더를 두 스택이 함께 쓰면 DB가 깨진다
+HTTP_PORT=8089
+RTMP_PORT=1937
+PUBLIC_HOST=127.0.0.1
+```
+
+스토리지나 채팅을 전환할 때는 이전 프로필의 컨테이너를 먼저 내립니다 (`docker compose down`, 데이터는 유지됨). 두 스토리지 사이에 파일이 자동으로 옮겨지지는 않습니다.
 
 ### 로컬 개발
 
@@ -68,10 +86,12 @@ cd infra && docker compose -f docker-compose.yml -f docker-compose.dev.yml --pro
 
 | 서비스 | 실행 | 포트 |
 |---|---|---|
-| `backend/api` | `./gradlew bootRun` (설정: `application.properties` + `.env`) | 8080 |
+| `backend/api-spring` | `./gradlew bootRun` (설정: `application.properties` + `.env`) | 8080 |
+| `backend/api-nest` | `npm install && npm run build && npm start` (`api-spring` 대신) | 8080 |
 | `backend/chat-go` | `go run ./cmd/chat-go` | 8082 |
 | `backend/chat-nest` | `npm install && npm run build && npm start` | 8083 |
-| `backend/transcoder` | `go run ./cmd/transcoder` (ffmpeg 필요) | 8090 |
+| `backend/transcoder-go` | `go run ./cmd/transcoder` (ffmpeg 필요) | 8090 |
+| `backend/transcoder-node` | `npm install && npm run build && npm start` (`transcoder-go` 대신, ffmpeg 필요) | 8090 |
 | `frontend/web` | `npm install && npm run dev` | 3000 |
 
 ### 테스트
@@ -79,12 +99,13 @@ cd infra && docker compose -f docker-compose.yml -f docker-compose.dev.yml --pro
 | 대상 | 명령 |
 |---|---|
 | 두 채팅 서버의 프로토콜 일치 | `cd tests/chat-conformance && npm ci && npm run up && npm test` |
+| 두 API, 두 변환 서버의 동작 일치와 전환 (전체 스택) | `tests/api-conformance/run.sh` |
 | 두 스토리지 구현의 동작 일치 | `tests/storage-contract/run.sh` |
 | 부하 | `tests/load/` (devops 문서 9절) |
 
 ## 설계 원칙
 
-- **교체 가능**: 채팅 서버(NestJS ↔ Go), 스토리지(파일시스템 ↔ SeaweedFS), 검색 엔진을 설정이나 인터페이스로 바꿀 수 있습니다.
+- **교체 가능**: 메인 API(Spring ↔ NestJS), 변환 서버(Go ↔ Node.js), 채팅 서버(NestJS ↔ Go), 스토리지(파일시스템 ↔ SeaweedFS), 검색 엔진을 설정이나 인터페이스로 바꿀 수 있습니다.
 - **공통 규약 우선**: 채팅 프로토콜, NATS 주제, Valkey 키를 `contracts/`에 먼저 정의하고, 각 구현이 지키는지 공통 테스트로 검사합니다.
 - **상태 없는 서비스**: 인증은 JWT, 메시지 분배는 NATS, 임시 상태는 Valkey에 둡니다.
 - **확실한 이벤트 전달**: 트랜잭셔널 아웃박스로 DB 변경과 이벤트 발행을 일치시킵니다.

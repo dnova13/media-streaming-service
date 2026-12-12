@@ -22,6 +22,15 @@
 
 같은 코드베이스라도 부하 성격이 다르면 컨테이너를 나눕니다 (`api`와 `chat`, `transcoder`와 `live-transcoder`).
 
+### 구현 선택
+
+| `.env` | 값 |
+|---|---|
+| `API_SERVER` | `spring` (기본) / `nest` |
+| `TRANSCODER` | `go` (기본) / `node`. `live-transcoder`도 함께 바뀜 |
+
+값에 따라 `backend/api-{값}`, `backend/transcoder-{값}` 폴더를 빌드합니다. 서비스 이름은 그대로라서 다른 설정은 바꾸지 않습니다. 바꾼 뒤 `docker compose up -d --build`를 실행합니다.
+
 ### Compose 프로필
 
 ```
@@ -46,8 +55,18 @@ vod, live, analytics, ops             ← 기능 묶음 (analytics = kafka)
 | 외부 개방 | **443 (nginx), 1935 (ingest)만** |
 | 관리 접근 | SSH, Grafana, DB는 **Tailscale 내부에서만** |
 | 네트워크 | `edge`: nginx, web, api, chat, tusd, ingest / `internal`(외부 통신 차단): nginx, api, chat, transcoder, DB, NATS, Valkey, Meilisearch, SeaweedFS, Kafka |
-| 볼륨 | `live-hls`, `transcode-tmp`, `storage-data` (A), `seaweed-data` (B2), `pg-data`, `nats-data`, `meili-data`, `kafka-data` |
+| 보존 데이터 | 프로젝트 폴더의 **`data/`** (`DATA_DIR`): `storage` (A), `seaweedfs` (B2), `postgres`, `api-keys`, `nats`, `valkey`, `meilisearch` |
+| Docker 볼륨 | 다시 만들 수 있는 것: `live-hls`, `transcode-tmp`, `nginx-cache` / 선택 기능: `kafka-data`, `prometheus-data`, `grafana-data`, `loki-data` |
 | 자원 제한 | transcoder 상한, live-transcoder 최소 CPU 보장, Valkey `maxmemory`, Kafka 힙 1GB |
+
+### 저장 폴더 (`data/`)
+
+로컬과 서버 모두 프로젝트 폴더의 `data/`에 저장합니다. 다른 디스크에 두려면 `infra/.env`의 `DATA_DIR`을 절대 경로로 바꿉니다.
+
+- `docker compose down -v`를 해도 `data/`는 남습니다. 대신 **프로젝트 폴더를 지우거나 `git clean -fdx`를 실행하면 함께 사라집니다.**
+- 서버에서는 코드를 새로 clone하지 말고 같은 폴더에서 `git pull`로 갱신합니다.
+- `data/`는 git에 올라가지 않으므로 백업을 따로 합니다. `postgres`는 실행 중에 폴더를 복사하지 말고 `pg_dump`를 씁니다.
+- 로컬 개발 구성(`docker-compose.dev.yml`)은 별도로 `infra/data/`를 씁니다. 두 구성이 같은 DB 폴더를 동시에 열면 DB가 깨집니다.
 
 ```yaml
 transcoder:
@@ -119,7 +138,7 @@ upstream chat { zone chat 64k; server chat-go:8080 resolve; }
 
 ```
 GitHub Actions (GitHub 호스팅 러너)
- ├─ deploy 푸시, deploy로 가는 PR: Gradle / npm / go test + chat-conformance + storage 계약 테스트 + compose 검증  (구현됨)
+ ├─ deploy 푸시, deploy로 가는 PR: Gradle / npm / go test + chat-conformance + api-conformance + storage 계약 테스트 + compose 검증  (구현됨)
  └─ deploy: 이미지 빌드 → GHCR 푸시 → Tailscale SSH → docker compose pull && up -d  (예정)
 ```
 
