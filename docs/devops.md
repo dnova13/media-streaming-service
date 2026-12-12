@@ -119,10 +119,11 @@ upstream chat { zone chat 64k; server chat-go:8080 resolve; }
 
 ```
 GitHub Actions (GitHub 호스팅 러너)
- ├─ PR, main: Gradle / npm / go test + chat-conformance + storage 계약 테스트 + compose 검증  (구현됨)
- └─ main: 이미지 빌드 → GHCR 푸시 → Tailscale SSH → docker compose pull && up -d  (예정)
+ ├─ deploy 푸시, deploy로 가는 PR: Gradle / npm / go test + chat-conformance + storage 계약 테스트 + compose 검증  (구현됨)
+ └─ deploy: 이미지 빌드 → GHCR 푸시 → Tailscale SSH → docker compose pull && up -d  (예정)
 ```
 
+- 개발은 `main`에서 하고, 배포할 때 `main`을 `deploy`에 합칩니다. `main` 푸시만으로는 CI가 돌지 않습니다.
 - 개인 서버에 셀프호스팅 러너를 두지 않습니다 (외부 코드가 서버에서 실행될 위험 차단).
 - 비밀 값은 서버의 `.env`(권한 600) 또는 Docker secrets로 관리하고, 저장소에는 `.env.example`만 둡니다.
 
