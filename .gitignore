@@ -1,0 +1,39 @@
+# Claude Code
+CLAUDE.md
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.iml
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / Next.js / NestJS
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+
+# Gradle / JVM
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+*.class
+
+# Go
+/services/*/bin/
+*.test
+*.out
+
+# Runtime data
+/infra/data/
+/tests/load/media/
+/tests/load/results/
