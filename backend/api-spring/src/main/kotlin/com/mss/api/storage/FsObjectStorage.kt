@@ -36,6 +36,7 @@ class FsObjectStorage(root: String) : ObjectStorage {
         val dir = resolve(prefix.substringBeforeLast('/', ""))
         val namePrefix = prefix.substringAfterLast('/')
         if (!dir.isDirectory()) return
+        if (namePrefix.isEmpty() && dir != root) return deleteRecursively(dir) // "vod/{id}/" 는 폴더째 지운다
         Files.list(dir).use { entries ->
             entries.filter { it.name.startsWith(namePrefix) }.forEach(::deleteRecursively)
         }

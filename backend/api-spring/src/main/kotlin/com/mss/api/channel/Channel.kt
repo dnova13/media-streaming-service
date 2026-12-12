@@ -54,7 +54,10 @@ interface ChannelRepository : JpaRepository<Channel, Long> {
 
 interface SubscriptionRepository : JpaRepository<Subscription, Long> {
     fun existsByUserIdAndChannelId(userId: Long, channelId: Long): Boolean
-    fun deleteByUserIdAndChannelId(userId: Long, channelId: Long): Long
+    /** 지운 개수. (이름으로 만드는 delete 쿼리는 Long을 돌려주지 못해 ClassCastException이 난다) */
+    @Modifying
+    @Query("delete from Subscription s where s.userId = :userId and s.channelId = :channelId")
+    fun deleteByUserIdAndChannelId(userId: Long, channelId: Long): Int
 }
 
 data class ChannelDto(

@@ -54,36 +54,39 @@ class TusHookService(
         if (upload.size <= 0 || upload.size > props.upload.maxSizeBytes) {
             return HookResponse.reject(413, "TOO_LARGE", "파일 크기가 허용 범위를 벗어났습니다")
         }
-        val video = videos.findById(videoId).orElse(null)
+        val video = videos.findForUpdate(videoId)
             ?: return HookResponse.reject(404, "NOT_FOUND", "영상을 찾을 수 없습니다")
         if (video.ownerId.toString() != jwt.subject) return HookResponse.reject(403, "FORBIDDEN", "권한이 없습니다")
         if (video.status !in setOf(VideoStatus.UPLOAD_PENDING, VideoStatus.UPLOADING)) {
             return HookResponse.reject(409, "INVALID_STATE", "업로드할 수 없는 상태입니다")
         }
-        // 같은 영상에 새 업로드를 시작하면 이전 미완료 업로드는 지운다 (같은 ID를 다시 쓰기 위해)
+        // 같은 영상에 새 업로드를 시작하면 이전 미완료 업로드는 지운다
         video.tusUploadId?.let { tusd.terminate(it) }
         video.status = VideoStatus.UPLOADING
         video.totalBytes = upload.size
         video.uploadedBytes = 0
-        video.tusUploadId = null
+        // 여기서 바로 새 ID를 기록해야, 뒤늦게 온 이전 업로드의 훅과 구분된다
+        val uploadId = "$videoId.${Ids.secret(8)}"
+        video.tusUploadId = uploadId
         video.touch()
-        return HookResponse(changeFileInfo = ChangeFileInfo(id = "$videoId.${Ids.secret(8)}"))
+        return HookResponse(changeFileInfo = ChangeFileInfo(id = uploadId))
     }
 
-    fun postCreate(req: HookRequest) = withVideo(req) { video ->
+    /** s3store는 ID 뒤에 +{multipartId}를 붙이므로, 삭제할 때 쓸 전체 ID로 바꿔 둔다 */
+    fun postCreate(req: HookRequest) = withCurrentUpload(req) { video ->
         video.tusUploadId = req.event.upload.id
         video.touch()
     }
 
-    fun postReceive(req: HookRequest) = withVideo(req) { video ->
-        if (video.status == VideoStatus.UPLOADING && video.tusUploadId == req.event.upload.id) {
+    fun postReceive(req: HookRequest) = withCurrentUpload(req) { video ->
+        if (video.status == VideoStatus.UPLOADING) {
             video.uploadedBytes = req.event.upload.offset
             video.touch()
         }
     }
 
-    fun postFinish(req: HookRequest) = withVideo(req) { video ->
-        if (video.status != VideoStatus.UPLOADING || video.tusUploadId != req.event.upload.id) return@withVideo
+    fun postFinish(req: HookRequest) = withCurrentUpload(req) { video ->
+        if (video.status != VideoStatus.UPLOADING) return@withCurrentUpload
         video.status = VideoStatus.UPLOADED
         video.uploadedBytes = req.event.upload.size
         video.sourceKey = ObjectStorage.RAW_PREFIX + req.event.upload.id.substringBefore('+')
@@ -106,8 +109,7 @@ class TusHookService(
         }
     }
 
-    fun postTerminate(req: HookRequest) = withVideo(req) { video ->
-        if (video.tusUploadId != req.event.upload.id) return@withVideo // 이미 새 업로드로 바뀜
+    fun postTerminate(req: HookRequest) = withCurrentUpload(req) { video ->
         if (video.status == VideoStatus.UPLOADING) {
             video.status = VideoStatus.UPLOAD_PENDING
             video.uploadedBytes = 0
@@ -116,9 +118,11 @@ class TusHookService(
         video.touch()
     }
 
-    private fun withVideo(req: HookRequest, block: (Video) -> Unit) {
-        val id = videoIdOf(req.event.upload.id)
-        videos.findById(id).ifPresent(block)
+    /** 훅이 이 영상의 현재 업로드에서 온 것일 때만 실행한다 (늦게 온 이전 업로드의 훅은 버린다) */
+    private fun withCurrentUpload(req: HookRequest, block: (Video) -> Unit) {
+        val uploadId = req.event.upload.id
+        val video = videos.findForUpdate(videoIdOf(uploadId)) ?: return
+        if (video.tusUploadId?.substringBefore('+') == uploadId.substringBefore('+')) block(video)
     }
 
     /** "{videoId}.{시도ID}" 또는 s3store의 "{videoId}.{시도ID}+{multipartId}" */

@@ -207,7 +207,12 @@ func (m *Manager) stop(channelID string) {
 func (m *Manager) finish(ctx context.Context, s *session, outDir string) {
 	defer func() {
 		time.Sleep(keepAfter)
-		_ = os.RemoveAll(outDir)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		// 그사이 같은 채널이 다시 방송을 시작했으면 새 방송의 폴더이므로 지우지 않는다
+		if _, live := m.sessions[s.ev.ChannelID]; !live {
+			_ = os.RemoveAll(outDir)
+		}
 	}()
 	info, err := os.Stat(s.archive)
 	if err != nil || info.Size() < 1024 {

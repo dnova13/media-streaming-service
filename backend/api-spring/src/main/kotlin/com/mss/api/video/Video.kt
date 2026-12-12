@@ -5,9 +5,11 @@ import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
 import jakarta.persistence.Enumerated
 import jakarta.persistence.Id
+import jakarta.persistence.LockModeType
 import jakarta.persistence.Table
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import java.time.Instant
@@ -61,6 +63,11 @@ class Video(
 }
 
 interface VideoRepository : JpaRepository<Video, String>, KotlinJdslJpqlExecutor {
+    /** 트랜잭션이 끝날 때까지 이 영상을 잠근다 (동시에 온 tusd 훅을 하나씩 처리하기 위해) */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Video v where v.id = :id")
+    fun findForUpdate(id: String): Video?
+
     fun findAllByStatusAndVisibilityOrderByViewCountDescIdDesc(
         status: VideoStatus,
         visibility: Visibility,

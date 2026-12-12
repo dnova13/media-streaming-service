@@ -40,6 +40,7 @@ class ObjectStorageTest {
         storage.deletePrefix("vod/v1/")
         assertFalse(storage.exists("vod/v1/720p/seg_1.m4s"))
         assertTrue(storage.exists("vod/v12/720p/seg_1.m4s"))
+        assertFalse(Files.exists(dir.resolve("vod/v1")), "빈 폴더를 남기지 않는다")
 
         storage.put("raw/known.a1", "x".byteInputStream(), "video/mp4", 1)
         storage.put("raw/orphan.b2", "x".byteInputStream(), "video/mp4", 1)
