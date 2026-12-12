@@ -106,5 +106,5 @@ cd infra && docker compose -f docker-compose.yml -f docker-compose.dev.yml --pro
 | [백엔드](docs/backend.md) | Spring API 모듈, 업로드(tus), 채팅, 트랜스코딩, NATS, Kafka, Valkey, Meilisearch |
 | [DevOps](docs/devops.md) | 컨테이너, 네트워크, Nginx, 운영 설정, 예약 작업, CI/CD, 스토리지 테스트 계획 |
 | [프론트엔드](docs/frontend.md) | Next.js 구성, 페이지, 업로드 화면, 채팅 클라이언트, 플레이어 |
-| [결정 근거](docs/decisions.md) | 기술 선택 이유, YouTube / Twitch / 치지직 채팅 벤치마킹 |
+| [결정 근거](docs/decisions.md) | 기술 선택 이유, YouTube / Twitch 채팅 벤치마킹 |
 | [개념 노트](docs/learning-notes.md) | 스트리밍 기본, 인프라, 채팅, MQ/NATS/Kafka, 아웃박스, Flyway, Kotlin, S3, tus, Valkey, Meilisearch |
