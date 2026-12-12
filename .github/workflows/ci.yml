@@ -14,7 +14,7 @@ concurrency:
 jobs:
   api:
     runs-on: ubuntu-latest
-    defaults: { run: { working-directory: backend/api } }
+    defaults: { run: { working-directory: backend/api-spring } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -23,7 +23,7 @@ jobs:
 
   go:
     runs-on: ubuntu-latest
-    strategy: { matrix: { service: [chat-go, transcoder] } }
+    strategy: { matrix: { service: [chat-go, transcoder-go] } }
     defaults: { run: { working-directory: "backend/${{ matrix.service }}" } }
     env: { GOWORK: "off" }
     steps:
@@ -36,7 +36,7 @@ jobs:
 
   node:
     runs-on: ubuntu-latest
-    strategy: { matrix: { dir: [backend/chat-nest, frontend/web] } }
+    strategy: { matrix: { dir: [backend/chat-nest, backend/api-nest, backend/transcoder-node, frontend/web] } }
     defaults: { run: { working-directory: "${{ matrix.dir }}" } }
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +45,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run typecheck
+      - run: npm test --if-present
 
   chat-conformance:
     runs-on: ubuntu-latest
@@ -59,6 +60,16 @@ jobs:
       - if: failure()
         run: docker compose logs
 
+  # 전체 스택을 띄워 Spring+Go와 NestJS+Node가 같은 동작을 하는지, 데이터를 유지한 채 바꿀 수 있는지 검사
+  api-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: tests/api-conformance/run.sh
+
   storage-contract:
     runs-on: ubuntu-latest
     steps:
@@ -66,7 +77,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21", cache: gradle }
       - uses: actions/setup-go@v5
-        with: { go-version: "1.26", cache-dependency-path: backend/transcoder/go.sum }
+        with: { go-version: "1.26", cache-dependency-path: backend/transcoder-go/go.sum }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
       - run: tests/storage-contract/run.sh
 
   compose:

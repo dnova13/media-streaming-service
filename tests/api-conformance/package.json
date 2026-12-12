@@ -1,0 +1,7 @@
+{
+  "name": "mss-api-conformance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "api-spring / api-nest 와 transcoder-go / transcoder-node 가 같은 동작을 하는지 전체 스택으로 검사 (run.sh)"
+}
