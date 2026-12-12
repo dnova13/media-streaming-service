@@ -2,5 +2,5 @@ go 1.26.0
 
 use (
 	./backend/chat-go
-	./backend/transcoder
+	./backend/transcoder-go
 )

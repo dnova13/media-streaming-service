@@ -15,9 +15,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/config"
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/ffmpeg"
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/store"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/config"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/ffmpeg"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/store"
 )
 
 const (

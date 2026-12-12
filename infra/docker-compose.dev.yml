@@ -2,29 +2,35 @@
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile storage-fs up -d \
 #     nginx postgres valkey nats meilisearch tusd-fs
 #   (라이브까지: --profile live 를 더하고 ingest 추가 / B2안: --profile storage-seaweed, tusd-s3 seaweedfs seaweedfs-init)
-# 포트는 모두 127.0.0.1 에만 연다. 저장소 파일은 infra/data/ 에 둔다.
+# 포트는 모두 127.0.0.1 에만 연다. 데이터는 전체 실행용(data/)과 겹치지 않게 infra/data/ 에 둔다.
+# (두 구성이 같은 DB 폴더를 동시에 열면 DB가 깨진다)
 name: mss-dev
 
 services:
   init-perms:
     command: ["sh", "-c", "mkdir -p /data/storage/raw /data/storage/vod && chmod -R a+rwX /data/storage /data/live"]
-    volumes: ["./data/storage:/data/storage", "./data/live:/data/live"]
+    volumes: ["./data/storage:/data/storage", "./data/live:/data/live", "./data/api-keys:/keys"]
   nginx:
     volumes: ["./data/storage:/data/storage:ro", "./data/live:/data/live:ro"]
   postgres:
     ports: ["127.0.0.1:${DEV_DB_PORT:-15432}:5432"]
+    volumes: ["./data/postgres:/var/lib/postgresql/data"]
     networks: [edge, internal]
   valkey:
     ports: ["127.0.0.1:6379:6379"]
+    volumes: ["./data/valkey:/data"]
     networks: [edge, internal]
   nats:
     ports: ["127.0.0.1:4222:4222"]
+    volumes: ["./data/nats:/data"]
     networks: [edge, internal]
   meilisearch:
     ports: ["127.0.0.1:7700:7700"]
+    volumes: ["./data/meilisearch:/meili_data"]
     networks: [edge, internal]
   seaweedfs:
     ports: ["127.0.0.1:8333:8333"]
+    volumes: ["./data/seaweedfs:/data"]
     networks: [edge, internal]
   # 훅을 호스트의 api 로 보낸다. 브라우저가 1080 에 직접 올리므로 CORS를 켠다 (운영은 -disable-cors)
   tusd-fs:

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/config"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/config"
 )
 
 type Store interface {

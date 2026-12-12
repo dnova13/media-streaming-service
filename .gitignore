@@ -34,6 +34,8 @@ build/
 *.out
 
 # Runtime data
+/data/
+/data-*/
 /infra/data/
 /tests/load/media/
 /tests/load/results/

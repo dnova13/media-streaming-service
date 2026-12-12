@@ -1,4 +1,4 @@
-module github.com/dnova13/media-streaming-service/backend/transcoder
+module github.com/dnova13/media-streaming-service/backend/transcoder-go
 
 go 1.26.0
 

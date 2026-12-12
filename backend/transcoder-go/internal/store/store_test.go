@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/config"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/config"
 )
 
 func TestFSContract(t *testing.T) {

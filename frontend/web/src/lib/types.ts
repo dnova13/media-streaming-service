@@ -1,4 +1,4 @@
-/** api 응답 타입 (backend/api DTO와 맞춘다) */
+/** api 응답 타입 (backend/api-spring DTO와 맞춘다) */
 export type VideoStatus = 'UPLOAD_PENDING' | 'UPLOADING' | 'UPLOADED' | 'TRANSCODING' | 'READY' | 'FAILED' | 'UPLOAD_EXPIRED';
 export type Visibility = 'PUBLIC' | 'UNLISTED';
 

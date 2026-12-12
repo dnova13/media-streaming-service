@@ -13,10 +13,10 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/config"
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/live"
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/store"
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/vod"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/config"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/live"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/store"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/vod"
 )
 
 func main() {

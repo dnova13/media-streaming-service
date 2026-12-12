@@ -11,7 +11,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/dnova13/media-streaming-service/backend/transcoder/internal/config"
+	"github.com/dnova13/media-streaming-service/backend/transcoder-go/internal/config"
 )
 
 // S3 는 B2안: SeaweedFS S3 게이트웨이 (path-style).
