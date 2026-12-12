@@ -21,6 +21,7 @@ interface Client {
   authed: boolean;
   user: ChatUser | null;
   rooms: Set<string>;
+  queue: Promise<void>; // 받은 순서대로 하나씩 처리한다 (chat-go와 동일)
   idleTimer?: NodeJS.Timeout;
 }
 
@@ -54,7 +55,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
   }
 
   handleConnection(ws: WebSocket) {
-    const client: Client = { ws, authed: false, user: null, rooms: new Set() };
+    const client: Client = { ws, authed: false, user: null, rooms: new Set(), queue: Promise.resolve() };
     this.clients.set(ws, client);
     metrics.connections.inc();
     const authTimer = setTimeout(() => {
@@ -63,7 +64,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
     this.resetIdle(client);
     ws.on('message', (raw: RawData) => {
       this.resetIdle(client);
-      void this.onMessage(client, raw).catch((e) => {
+      client.queue = client.queue.then(() => this.onMessage(client, raw)).catch((e) => {
         this.log.error(`메시지 처리 실패: ${e}`);
         this.send(client, errorFrame(undefined, 'INTERNAL', '처리 중 오류가 발생했습니다'));
       });
@@ -86,6 +87,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
   }
 
   private async onMessage(client: Client, raw: RawData) {
+    if (!this.clients.has(client.ws)) return; // 차례를 기다리는 동안 끊긴 연결
     if (raw.toString().length > 8 * 1024) {
       client.ws.close(1009, 'message too big');
       return;
@@ -137,7 +139,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
     }
   }
 
-  private join(client: Client, env: Envelope) {
+  private async join(client: Client, env: Envelope) {
     const room = env.room ?? '';
     if (!ROOM_PATTERN.test(room)) return this.send(client, errorFrame(env.id, 'BAD_REQUEST', '잘못된 방 이름입니다'));
     if (!client.rooms.has(room)) {
@@ -159,6 +161,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect, On
       }
       r.members.add(client);
       client.rooms.add(room);
+      await this.infra.waitSubscribed(room);
     }
     this.send(client, encode('room.joined', { room, ref: env.id }));
   }

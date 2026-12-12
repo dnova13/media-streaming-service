@@ -24,12 +24,16 @@ async function token(sub, { aud = 'mss-chat', exp = '5m', iss = 'mss-api' } = {}
     .sign(privateKey);
 }
 
+const clients = new Set();
+
 class Client {
   constructor(url) {
     this.frames = [];
     this.waiters = [];
     this.seq = 0;
     this.ws = new WebSocket(url);
+    clients.add(this.ws);
+    this.ws.on('close', () => clients.delete(this.ws));
     this.closed = new Promise((r) => this.ws.on('close', (code) => r(code)));
     this.opened = new Promise((res, rej) => { this.ws.on('open', res); this.ws.on('error', rej); });
     this.ws.on('message', (d) => {
@@ -88,6 +92,7 @@ before(async () => {
 });
 
 after(async () => {
+  clients.forEach((ws) => ws.terminate()); // 실패한 테스트가 남긴 연결
   await nc?.close();
   redis?.disconnect();
   jwks?.close();
@@ -216,6 +221,18 @@ for (const [name, url] of Object.entries(TARGETS)) {
       const f = await c.wait((x) => x.type === 'chat.system');
       assert.deepEqual(f.data, { code: 'SLOW_MODE', seconds: 0 });
       c.close();
+    });
+
+    test('room.joined 직후에 온 메시지를 놓치지 않는다', async () => {
+      for (let round = 0; round < 20; round++) {
+        await Promise.all(Array.from({ length: 30 }, async () => {
+          const room = newRoom();
+          const c = await join(url, room);
+          nc.publish(`chat.control.${room}`, jc.encode({ code: 'SLOW_MODE', seconds: 0 }));
+          await c.wait((x) => x.type === 'chat.system');
+          c.close();
+        }));
+      }
     });
   });
 }

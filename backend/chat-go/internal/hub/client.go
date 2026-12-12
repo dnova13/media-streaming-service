@@ -19,6 +19,8 @@ const (
 	idleTimeout  = 60 * time.Second
 	writeTimeout = 5 * time.Second
 	sendQueue    = 256
+
+	subscribeTimeout = 2 * time.Second
 )
 
 // Client 는 WebSocket 연결 하나다. 쓰기는 전용 고루틴이 순서대로 처리한다.
@@ -147,6 +149,7 @@ func (h *Hub) handle(ctx context.Context, c *Client, data []byte) {
 			c.mu.Lock()
 			c.rooms[env.Room] = struct{}{}
 			c.mu.Unlock()
+			h.WaitSubscribed(env.Room)
 		}
 		c.Enqueue(protocol.Encode(protocol.TypeRoomJoined, env.Room, env.ID, nil))
 	case protocol.TypeRoomLeave:

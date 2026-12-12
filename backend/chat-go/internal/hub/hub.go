@@ -121,6 +121,15 @@ func (h *Hub) Join(c *Client, name string) error {
 	return nil
 }
 
+// WaitSubscribed 는 NATS 서버가 앞서 보낸 구독을 처리할 때까지 기다린다.
+// 이 확인 없이 room.joined를 보내면 입장 직후의 메시지를 놓칠 수 있다.
+// NATS가 끊긴 동안에도 입장은 허용한다 (재연결되면 구독이 복구된다).
+func (h *Hub) WaitSubscribed(name string) {
+	if err := h.nc.FlushTimeout(subscribeTimeout); err != nil {
+		slog.Warn("NATS 구독 확인 실패", "room", name, "err", err)
+	}
+}
+
 func (h *Hub) Leave(c *Client, name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

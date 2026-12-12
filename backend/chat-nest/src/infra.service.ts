@@ -4,6 +4,8 @@ import { connect, JetStreamClient, NatsConnection } from 'nats';
 import { config } from './config';
 import { ErrorCode } from './protocol';
 
+const SUBSCRIBE_TIMEOUT_MS = 2_000;
+
 /** NATS 연결과 Valkey 기반 제한(밴, 도배, 슬로우 모드). 키는 contracts/valkey-keys.md */
 @Injectable()
 export class InfraService implements OnModuleInit, OnModuleDestroy {
@@ -34,6 +36,25 @@ export class InfraService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy() {
     await this.nc?.drain();
     this.redis.disconnect();
+  }
+
+  /**
+   * NATS 서버가 앞서 보낸 구독을 처리할 때까지 기다린다.
+   * 이 확인 없이 room.joined를 보내면 입장 직후의 메시지를 놓칠 수 있다.
+   * NATS가 끊긴 동안에도 입장은 허용한다 (재연결되면 구독이 복구된다).
+   */
+  async waitSubscribed(room: string): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('시간 초과')), SUBSCRIBE_TIMEOUT_MS);
+    });
+    try {
+      await Promise.race([this.nc.flush(), timeout]);
+    } catch (e) {
+      this.log.warn(`NATS 구독 확인 실패 room=${room}: ${e}`);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** 보내도 되면 null, 아니면 에러 코드 */
